@@ -1,59 +1,125 @@
-# Linux computer use
+## Computer Use
 
-Use the initialized `cua` API through the `js` MCP tool. JavaScript bindings persist until `js_reset`. Use only the documented API. Prefer a task-specific connector or API when one is available.
+Control native apps and browsers on the user’s computer by reading or operating UI. Prefer purpose-built connectors, APIs, or CLIs when available.
 
-## Select a window
-
-Start with `await cua.getState()` or `await cua.listWindows()`. Both display their results. Select the requested app by its title and exact window ID, including when it has several windows:
-
-```javascript
-let app = await cua.getApp({ windowId: 123 });
-```
-
-Use an ID from the actual inventory. Selection also displays the initial accessibility state. If the app is not open, `await cua.computer.launch_app({ app: appId })` accepts an app ID from `cua.listApps()`. Refresh the inventory after launching. `getApp` never launches Linux apps.
+- Use `js` (JavaScript) for all UI actions.
+- Do not use other technologies besides `js` for computer interactions, unless specifically requested by the user.
+- Prefer a dedicated plugin or skill when it can complete the task; use Computer Use for interactions that are not exposed through a more specific interface.
+- `js` state is persistent across calls
+- If you get an app, the initial UI state is automatically included in the tool result.
 
 ## API
 
 ```typescript
-type Point = [x: number, y: number];
-type Observation = { emit?: boolean; disableDiffing?: boolean };
+type Vec2 = [x: number, y: number];
+type ObservationOptions = { emit?: boolean };
+type StateOptions = ObservationOptions & { disableDiffing?: boolean };
+type StateAndScreenshot = { state: string; screenshot?: Uint8Array };
+type PasteOptions = { format?: "text" };
+type ClickOptions = { mouseButton?: MouseButton; clickCount?: number };
 type Direction = "up" | "down" | "left" | "right" | "u" | "d" | "l" | "r";
-interface App {
-  getAXState(options?: Observation): Promise<string>;
-  getScreenshot(options?: { emit?: boolean }): Promise<Uint8Array>;
-  getAXStateAndScreenshot(options?: Observation): Promise<{state: string; screenshot?: Uint8Array}>;
-  click(target: number | string | Point, options?: {mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m"; clickCount?: number}): Promise<void>;
-  drag(from: Point, to: Point): Promise<void>;
-  scroll(target: number | string | Point, direction: Direction, distance?: {pixels: number}): Promise<void>;
+type MouseButton = "left" | "right" | "middle" | "l" | "r" | "m";
+
+interface Target {
+  getAXState(options?: StateOptions): Promise<string>;
+  getScreenshot(options?: ObservationOptions): Promise<Uint8Array>;
+  getAXStateAndScreenshot(options?: StateOptions): Promise<StateAndScreenshot>;
+  click(target: number | Vec2, options?: ClickOptions): Promise<void>;
+  drag(from: Vec2, to: Vec2): Promise<void>;
+  scroll(target: number | Vec2, direction: Direction, distance?: { pixels: number }): Promise<void>;
+  performSecondaryAction(elementIndex: number, action: string): Promise<void>;
+}
+
+type AppInfo = {
+  id: string;
+  displayName?: string;
+  lastUsedDate?: string;
+  useCount?: number;
+  isRunning?: boolean;
+  windows?: WindowInfo[];
+};
+type WindowInfo = { id: number; app: string; title?: string };
+
+interface App extends Target {
+  scroll(
+    target: number | Vec2,
+    direction: Direction,
+    distance?: { pixels: number },
+  ): Promise<void>;
+  paste(text: string, options?: PasteOptions): Promise<void>;
   pressKey(key: string): Promise<void>;
   typeText(text: string): Promise<void>;
-  paste(text: string, options?: {format?: "text"}): Promise<void>;
-  performSecondaryAction(element: number | string, action: string): Promise<void>;
 }
+
+type State = {
+  apps: AppInfo[];
+  browsers: [];
+  errors?: string[]; // Inventory failures.
+};
+
 declare const cua: {
-  getState(options?: Observation): Promise<{apps: unknown[]; browsers: []; errors?: string[]}>;
-  listApps(options?: Observation): Promise<unknown[]>;
-  listWindows(options?: Observation): Promise<{id: number; app: string; title?: string}[]>;
-  getApp(target: {windowId: number}): Promise<App>;
+  getState(options?: ObservationOptions): Promise<State>;
+  computer: {
+    target: "linux";
+    launch_app(input: { app: string }): Promise<void>;
+  };
+
+  getApp(target: { windowId: number }): Promise<App>;
+  listApps(options?: ObservationOptions): Promise<AppInfo[]>;
+  listWindows(options?: ObservationOptions): Promise<WindowInfo[]>;
   rewriteDocumentation(): Promise<void>;
-  computer: {target: "linux"; launch_app(input: {app: string}): Promise<void>};
+
 };
 ```
 
-## Observe, act, verify
+## Native apps
 
-Linux returns a full accessibility tree with its source. Use current element IDs and the actions exposed in that tree. `at_spi` elements support the listed actions. `x11` fallback elements only describe the window: use a screenshot and coordinates to act on them.
+On Linux, use `cua.getApp({ windowId: 123 })` with an exact open window ID from the app inventory. If an app has multiple windows, use their titles to choose the requested one. Do not choose the first window without checking it.
 
-Coordinates are relative to the selected window. Input stays bound to that window and ordinarily does not activate it or move the desktop pointer. The application itself can activate a window or grab the pointer during interactions.
+`cua.listWindows()` is available on Linux and includes open windows that have no app entry. If the requested app has no open window, launch its inventory ID with `await cua.computer.launch_app({ app: appId })`, then refresh the inventory and select a window. `getApp` does not launch apps on Linux.
 
-Batch deterministic actions, then call `await app.getAXState()` before deciding the next action. Use the new tree to choose element IDs. Screenshots help when the tree omits visible information. Reacquire the binding when the target window changes. There is no need to sleep before observations: the runtime already settles actions.
+Linux input stays bound to the selected window. Sky sends it without activating that window or moving the desktop pointer. The app can still activate a new window or grab the pointer during a held click, drag, or menu interaction. Coordinates are relative to the selected window.
 
-`pressKey` uses xdotool key names, such as `Return`, `Tab`, `ctrl+a`, and `Shift+Left`. `typeText` and `paste` use native text input; paste accepts text only. `scroll` accepts a positive pixel distance, such as `{ pixels: 500 }`, or the native default when omitted. Element clicks accept a single left or right click; use coordinates for other click options. `setValue` and `selectText` are unavailable and throw. Edit with click, key presses, and text input instead.
+## Workflow
 
-`performSecondaryAction` requires an action explicitly exposed for that element. Do not guess action names. Verify the requested outcome in the returned UI state; a successful input call alone does not prove completion.
+After performing one or more UI actions, call `getAXState()` before deciding what to do next. This keeps you in the current UI state and forces you to re-derive fresh element indices from the latest accessibility text instead of reusing stale ones.
+After a screenshot-only observation, request a full tree before relying on accessibility indexes again.
+Linux always returns full accessibility state. Linux reports the tree source. `at_spi` elements support the actions listed in the tree; `x11` fallback elements are observation-only, so use a screenshot and window-relative coordinates for input.
+Minimize model and tool round trips while retaining fresh UI state:
 
-## Output and recovery
+- Batch deterministic actions and the resulting `getAXState()` into one call. You may interact with the UI and return the updated state in that same call, so this does not require a separate tool call.
+- Calling `cua.getApp(...)` returns an app binding and automatically displays the latest AX state after it runs.
+- If a standalone `getAXState()` reports no accessibility-tree change, do not immediately repeat it without an intervening action. Use `getScreenshot()`, `getAXStateAndScreenshot()`, or `{ disableDiffing: true }` only when you can identify missing context that representation should provide.
+- Prefer a directly relevant result already visible in the current state over opening broader intermediate UI such as “Show All.”
+- Once the requested result is visibly present, stop exploring and respond.
+  Perform one or more actions, and then fetch the latest state:
 
-Observation and inventory methods display their own results. Do not wrap them in another output call. `{ emit: false }` suppresses the result when reading it programmatically; first-use documentation is still shown. For other data, use `nodeRepl.write(value)`. For an image, use `await nodeRepl.emitImage(bytes)` or `{ bytes, mimeType }`.
+```typescript
+await target.click(42);
+await target.typeText("hello");
+await target.pressKey("Return");
+await target.scroll(42, "down", { pixels: 500 });
+await target.scroll([640, 480], "down", { pixels: 500 });
+await target.performSecondaryAction(42, "Expand");
+await target.getAXState();
+```
 
-After context compaction, run `await cua.rewriteDocumentation()`. Use `js_reset` when the persistent session needs resetting; this clears bindings without closing applications. Re-observe before further input. Dedicated browser-provider APIs are absent; browser windows can still be controlled through the same Linux desktop API.
+## Output
+
+- For text output, use `nodeRepl.write(...)`. The API accepts strings and other values. Use `JSON.stringify(...)` when you want JSON.
+- For image output, use `nodeRepl.emitImage(...)`. The API accepts data or file URLs, PNG/JPEG/WebP bytes, or `{ bytes, mimeType }`.
+- The following APIs output their result internally, calling `nodeRepl.write(...)` and/or `nodeRepl.emitImage(...)` will duplicate the output: `getAXState()`, `getScreenshot()`, `getAXStateAndScreenshot()`, `cua.getState()`, `cua.getApp(...)`, and `cua.listApps()`. Pass `{ emit: false }` to observation and discovery methods to disable their result output. First-use documentation is still displayed.
+- `cua.listWindows()` also displays its result unless `emit: false`.
+
+## Notes
+
+- For efficiency, prefer element index based actions over coordinate actions whenever an accessibility element is available. If AX actions are not available or not working, fall back to using screenshots and coordinate actions. You can also get a screenshot if you need visual context.
+- Linux app `paste` supports only `text` and uses the platform's native text input. Prefer `paste` for multiline text.
+- On Linux, omit the distance for the native default or pass `{ pixels: 500 }`. Linux element clicks support one left or right click. Use coordinates for other click options.
+- `selectText` is unavailable on Linux. `setValue` is unavailable on Linux. These methods throw before sending input. Use the supported bound actions to edit the UI and verify the result.
+- If the UI is not behaving as expected, try fetching the latest `getAXState()` to make sure you have the latest context.
+- `performSecondaryAction()` is for invoking an accessibility action that an element exposes besides a normal click, such as expanding a disclosure row, showing a menu, incrementing a control, or cancelling something. It requires an action actually exposed for that element in the accessibility text. Do not guess action names.
+- `pressKey()` presses a key or key combination, including modifier and navigation keys. It supports xdotool-style key syntax. Examples: `"a"`, `"Return"`, `"Tab"`, `"super+c"`, `"Up"`, and `"KP_0"` for numpad `0`.
+- `getAXState()`, `getScreenshot()` and `getAXStateAndScreenshot()` automatically wait an appropriate amount of time before capturing new state. In order to complete the task as quickly as possible, don’t pause or delay (ex: `setTimeout(...)`) before getting UI state. Instead, rely on the internal wait.
+
+Persist until the request is fully completed end-to-end. Attempting an action is not completion: verify that the returned UI state visibly shows the requested result. If an action leaves the state unchanged, produces no results, or only reaches an intermediate page, try another approach. Respond only after the requested page, information, or state is visibly present, or explain a concrete blocker you cannot resolve.
