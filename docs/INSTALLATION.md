@@ -408,7 +408,7 @@ On macOS, Computer Use asks before it first uses each app and offers **Always al
 ~/.local/share/lcu/current/bin/lcu apps revoke Zed      # remove it again
 ~~~
 
-- `<app>` is an app name (`Zed`), a bundle identifier (`dev.zed.Zed`) or the path to an `.app`. A name that matches several installed apps is refused; pass the bundle identifier.
+- `<app>` is an app name (`Zed`), a bundle identifier (`dev.zed.Zed`) or the path to an `.app`. A name that matches several installed apps is refused; pass the bundle identifier. An identifier may end in `.app` (`com.example.app`). A path needs a slash (`./Zed.app`, `build/Zed.app`), unless it names an `.app` in the current folder; `Zed.app` with no such folder is refused as a missing bundle. To allow a local build that is not in an Applications folder, pass its path.
 - `lcu apps` and `lcu apps list` print each app's name and bundle identifier. `--json` prints `{"apps": [{"name", "bundleId", "installed", "risk", "blocked"}], "file": ...}` for scripts.
 - `allow` and `revoke` show the system prompt ("always allow Computer Use to control Zed (dev.zed.Zed)"). Touch ID answers it; the login password is the fallback. Listing never asks.
 - Changes apply to running sessions at once. Both commands are idempotent and skip the prompt when nothing would change.

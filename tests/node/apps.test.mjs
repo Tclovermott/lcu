@@ -52,6 +52,36 @@ test('a name, a bundle id and a path resolve to the same app; ambiguity and unkn
   assert.deepEqual(apps.resolveApp('com.gone.App', { home: f.home }), ['com.gone.App', 'com.gone.App', false]);
 });
 
+test('bundle ids ending in .app are ids, not paths; .app paths with a slash or present here are paths', (t) => {
+  const f = fixture(t);
+  makeApp(f.applications, 'Silo', 'com.silo.app');
+  makeApp(f.applications, 'Mine', 'org.example.my.app');
+  assert.deepEqual(apps.resolveApp('com.silo.app', { home: f.home }), ['com.silo.app', 'Silo', true]);
+  assert.deepEqual(apps.resolveApp('org.example.my.app', { home: f.home }), ['org.example.my.app', 'Mine', true]);
+  assert.deepEqual(apps.resolveApp('com.gone.app', { home: f.home }), ['com.gone.app', 'com.gone.app', false]);
+
+  const work = temporary(t);
+  const previous = process.cwd();
+  process.chdir(work);
+  t.after(() => process.chdir(previous));
+  makeApp(join(work, 'app/.build'), 'Silo', 'com.silo.dev');
+  makeApp(work, 'Local', 'com.local.build');
+  for (const query of ['app/.build/Silo.app', 'app/.build/Silo.app/', join(work, 'app/.build/Silo.app')]) {
+    assert.deepEqual(apps.resolveApp(query, { home: f.home }), ['com.silo.dev', 'Silo', true], query);
+  }
+  for (const query of ['Local.app', './Local.app', 'Local.app/']) {
+    assert.deepEqual(apps.resolveApp(query, { home: f.home }), ['com.local.build', 'Local', true], query);
+  }
+  assert.deepEqual(apps.resolveApp('~/Applications/Silo.app', { home: f.home }), ['com.silo.app', 'Silo', true]);
+  // A file-name-shaped query (one dot) that is not here is a mistyped path, never an uninstalled bundle id.
+  for (const query of ['Missing.app', 'missing/Foo.app', 'Foo.app/', 'com.silo.app/', './com.silo.app']) {
+    assert.throws(() => apps.resolveApp(query, { home: f.home }), { message: `${query} is not an application bundle.` }, query);
+  }
+  // A directory here wins over an id of the same spelling, as the shell would read it.
+  makeApp(work, 'com.silo', 'com.cwd.copy');
+  assert.deepEqual(apps.resolveApp('com.silo.app', { home: f.home }), ['com.cwd.copy', 'com.silo', true]);
+});
+
 test('list shows names, ids and flags without authentication; JSON and the empty list', async (t) => {
   const f = fixture(t);
   assert.match((await f.run(['list'])).out, /No apps are always allowed/);
@@ -91,7 +121,22 @@ test('refusals: a failed authentication, a forbidden app, an uninstalled id', as
   assert.equal(forbidden.code, 1);
   assert.match(forbidden.err, /never controls Terminal/);
   assert.match((await f.run(['allow', 'com.gone.App'])).err, /is not installed here/);
+  const gone = await f.run(['allow', 'com.gone.app']);
+  assert.equal(gone.code, 1);
+  assert.match(gone.err, /com\.gone\.app is not installed here;.*pass the path to its \.app/);
   assert.equal(f.calls.length, 1);
+});
+
+test('allow and revoke take a bundle id that ends in .app', async (t) => {
+  const f = fixture(t);
+  makeApp(f.applications, 'Silo', 'com.silo.app');
+  assert.equal((await f.run(['allow', 'com.silo.app'])).code, 0);
+  assert.deepEqual(f.ids(), ['com.silo.app']);
+  assert.deepEqual(f.calls, ['always allow Computer Use to control Silo (com.silo.app)']);
+  assert.equal((await f.run(['revoke', 'com.silo.app'])).code, 0);
+  assert.deepEqual(f.ids(), []);
+  assert.match((await f.run(['revoke', 'com.gone.app'])).out, /com\.gone\.app is not in the always-allowed list/);
+  assert.equal(f.calls.length, 2);
 });
 
 test('revoke by name, id, or for an uninstalled entry; an absent app needs no prompt', async (t) => {

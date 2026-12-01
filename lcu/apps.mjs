@@ -147,11 +147,23 @@ export function displayName(identifier, directories) {
   return app ? bundleInfo(app)?.[1] ?? null : null;
 }
 
+/**
+ * Whether a query names an .app on disk rather than an app name or a bundle id. Anything with a slash is a path. A
+ * slashless "X.app" is a path when that directory exists here, or when its only dot is the one before "app", so a
+ * mistyped "Silo.app" is reported as a missing bundle. Reverse-DNS ids can also end in ".app" (com.silo.app), so a
+ * slashless query with more dots that is not a directory here is looked up as a bundle id.
+ */
+function isAppPath(query) {
+  if (query.includes('/')) return true;
+  if (!query.endsWith('.app')) return false;
+  return isDirectory(resolve(query)) || query.indexOf('.') === query.length - 4;
+}
+
 /** `[bundle id, display name, installed]` for an app name, a bundle id or an .app path. */
 export function resolveApp(query, { home } = {}) {
   const directories = appDirectories(home);
-  if (query.endsWith('.app') || query.endsWith('.app/') || query.includes('/')) {
-    const path = resolve(query.replace(/^~(?=\/|$)/, homedir()));
+  if (isAppPath(query)) {
+    const path = resolve(query.replace(/^~(?=\/|$)/, home ?? homedir()));
     if (!isDirectory(path)) throw new AppsError(`${query} is not an application bundle.`);
     const info = bundleInfo(path);
     if (!info) throw new AppsError(`${query} has no bundle identifier in Contents/Info.plist.`);
@@ -263,7 +275,10 @@ async function allow({ app }, { root, home, auth }) {
   if (identifier in FORBIDDEN) {
     throw new AppsError(`Computer Use never controls ${FORBIDDEN[identifier]} (${identifier}), so approving it would have no effect. Nothing was changed.`);
   }
-  if (!installed) throw new AppsError(`${identifier} is not installed here; Computer Use would reject it as an invalid app.`);
+  if (!installed) {
+    throw new AppsError(`${identifier} is not installed here; Computer Use would reject it as an invalid app. ` +
+      'If it is a local build or outside the Applications folders, pass the path to its .app.');
+  }
   if (readStore(path).ids.includes(identifier)) {
     say(`${label} is already always allowed.`);
     return 0;
