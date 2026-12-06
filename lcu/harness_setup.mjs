@@ -6,7 +6,6 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
-import { MODEL_TOOLS } from './approval.mjs';
 import { real, shellQuote } from './fsutil.mjs';
 import { applyChanges, change, checked, json, member, parseJson, readFile, regularPath, seams, spacedJson } from './setup.mjs';
 
@@ -300,11 +299,12 @@ export function configureAntigravity(home, command, node, release, { scope = 'us
   const mcp = parseJson(mcpBefore);
   if (!isObject(mcp)) throw new Error(`Antigravity MCP configuration must be an object: ${mcpPath}`);
   const servers = member(mcp, 'mcpServers', {}, `Antigravity mcpServers must be an object: ${mcpPath}`);
+  // Omit `tools` (`eager: true`) so Antigravity registers `js` and `js_reset` as lazy tools.
+  // Eager MCP tools are silently disabled by Antigravity CLI when over its eager size limit or prompt budget.
   servers[ANTIGRAVITY_SERVER] = {
     command: String(node),
     args: [adapter, ...command],
     timeoutSeconds: ANTIGRAVITY_MCP_TIMEOUT_SECONDS,
-    tools: Object.fromEntries(MODEL_TOOLS.map((tool) => [tool, { eager: true }])),
   };
 
   const hooksBefore = readFile(hooksPath);

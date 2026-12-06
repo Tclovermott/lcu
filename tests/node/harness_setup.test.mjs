@@ -330,7 +330,6 @@ test('Antigravity registers the relay in mcp_config.json and hooks in hooks.json
       command: node,
       args: [adapter, ...f.command],
       timeoutSeconds: 3_600,
-      tools: { js: { eager: true }, js_reset: { eager: true } },
     },
   });
   const hooks = readJson(hooksPath);
@@ -355,13 +354,30 @@ test('Antigravity registers the relay in mcp_config.json and hooks in hooks.json
 
 test('Antigravity setup replaces earlier release hooks and refuses malformed files without editing', async (t) => {
   const f = fixture(t, 'release with space');
+  const mcpPath = join(f.home, '.gemini/config/mcp_config.json');
   const hooksPath = join(f.home, '.gemini/config/hooks.json');
   const old = { type: 'command', command: "/old/node '/opt/lcu/0.13.9 x/adapters/antigravity.mjs' --hook", timeout: 30 };
   assert.ok(isAntigravityHook(old));
   assert.ok(isAntigravityHook({ command: '/x/adapters/antigravity.mjs --hook' }));
   assert.ok(!isAntigravityHook({ type: 'command', command: '/x/adapters/antigravity.mjs --hook --other' }));
+  // Earlier releases (0.14.0-0.16.1) wrote per-tool eager flags; rerunning setup strips them while keeping other servers.
+  write(mcpPath, JSON.stringify({
+    mcpServers: {
+      other: { command: 'keep-me' },
+      lcu: { command: '/old/node', args: ['/old/antigravity.mjs'], timeoutSeconds: 3_600, tools: { js: { eager: true }, js_reset: { eager: true } } },
+    },
+  }));
   write(hooksPath, JSON.stringify({ lcu: { Stop: [old, { type: 'command', command: 'mine' }] } }));
   assert.deepEqual(await f.configure('antigravity'), []);
+  const servers = readJson(mcpPath).mcpServers;
+  assert.deepEqual(servers, {
+    other: { command: 'keep-me' },
+    lcu: {
+      command: join(f.tools, 'node/bin/node'),
+      args: [join(f.release, 'adapters/antigravity.mjs'), ...f.command],
+      timeoutSeconds: 3_600,
+    },
+  });
   const stop = readJson(hooksPath).lcu.Stop;
   assert.equal(stop.length, 2);
   assert.deepEqual(stop[0], { type: 'command', command: 'mine' });

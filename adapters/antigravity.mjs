@@ -1,7 +1,7 @@
 // Antigravity relay: a stdio MCP server for Google Antigravity (CLI, App, IDE) in front of the original runtime,
 // through the shared client. Antigravity writes MCP initialization instructions to disk instead of injecting them
-// into the model context, rejects eager tools whose input schema has a top-level `oneOf` (which conflicts with
-// Antigravity's injected `toolSummary` field), and Antigravity CLI 1.5.11 cancels `elicitation/create` requests
+// into the model context, rejects MCP tools marked eager whose input schema has a top-level `oneOf` (which conflicts
+// with Antigravity's injected `toolSummary` field), and Antigravity CLI 1.5.11 cancels `elicitation/create` requests
 // immediately even though it advertises elicitation support. The original `js` description also carries
 // `@oai/cua-repl`'s task-completion section, whose `::browser-complete` directive only the ChatGPT desktop UI
 // acts on, so the shared client lists `js` without that exact section (`stripBrowserComplete`). Antigravity's own
